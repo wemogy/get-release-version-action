@@ -210,10 +210,12 @@ The `Test Action` workflow runs the tests against both implementations.
 ```bash
 # working directory: repository root
 python3 scripts/differential_check.py \
-    --reference "/path/to/venv/bin/python get_release_version_action/app.py" \
-    --candidate "node dist/index.js" \
+    --reference "/path/to/venv/bin/python $PWD/get_release_version_action/app.py" \
+    --candidate "node $PWD/dist/index.js" \
     --cases 500 --seed 1
 ```
+
+Both commands are run in the directories of the generated repositories, so the paths in them have to be absolute. Without `--reference` and `--candidate`, the script compares the Python implementation (started with the Python that runs the script, which then needs its dependencies) with `dist/index.js`.
 
 ### Python implementation (reference)
 

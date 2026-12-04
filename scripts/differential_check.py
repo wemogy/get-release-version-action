@@ -9,8 +9,10 @@ file, the tags (name, kind, commit, message, tagger), the remote tags and the lo
 library and the ``git`` command line are needed.
 
     python3 scripts/differential_check.py \\
-        --reference "/path/to/venv/bin/python get_release_version_action/app.py" \\
-        --candidate "node dist/index.js" --cases 600 --seed 1
+        --reference "/path/to/venv/bin/python $PWD/get_release_version_action/app.py" \\
+        --candidate "node $PWD/dist/index.js" --cases 600 --seed 1
+
+The commands are run in the directories of the generated repositories: use absolute paths in them.
 
 A reference run that does not exit in time while the candidate exits with ``SuffixBumpError`` is the one known
 difference (a bumping suffix without a number, see the README) and is counted separately.
