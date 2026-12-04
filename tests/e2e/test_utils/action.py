@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import os
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -165,10 +166,45 @@ def _get_tag_names(cwd: Path) -> set[str]:
         ['git', 'for-each-ref', '--format=%(refname:strip=2)', 'refs/tags'],
         cwd=cwd,
         stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
         check=False,
         text=True
     )
     return set(process.stdout.splitlines())
+
+
+def _run_process(command: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
+    """
+    Run the command and return its exit code and everything it printed (stdout and stderr).
+
+    The command gets its own process group. When it does not exit in time, the whole group is killed, so that
+    a process started by the command (the action behind a launcher, a git command) does not keep changing the
+    test repository, or keep the output pipe open, after the test failed.
+
+    :raises subprocess.TimeoutExpired: If the command does not exit within ``ACTION_TIMEOUT_SECONDS``.
+    """
+    with subprocess.Popen(
+        command,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True
+    ) as process:
+        try:
+            log, _ = process.communicate(timeout=ACTION_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            if sys.platform == 'win32':
+                process.kill()
+            else:
+                os.killpg(process.pid, signal.SIGKILL)
+
+            process.communicate()
+            raise
+
+        return process.returncode, log
 
 
 def get_created_tag_names(path: Path) -> list[str]:
@@ -212,28 +248,18 @@ def run_action_cli(
             output_file.write_text(github_output, encoding='utf-8')
             process_env['GITHUB_OUTPUT'] = str(output_file)
 
-        process = subprocess.run(
-            [*command, *arguments],
-            cwd=cwd,
-            env=process_env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            check=False,
-            text=True,
-            timeout=ACTION_TIMEOUT_SECONDS
-        )
+        exit_code, log = _run_process([*command, *arguments], cwd, process_env)
 
         written_output = output_file.read_text(encoding='utf-8') if github_output is not None else None
 
     created_tag_names = sorted(_get_tag_names(cwd) - tag_names_before)
     _created_tag_names.setdefault(cwd, []).extend(created_tag_names)
 
-    logger.info('Action exited with exit code %s:\n%s', process.returncode, process.stdout)
+    logger.info('Action exited with exit code %s:\n%s', exit_code, log)
 
     return ActionResult(
-        exit_code=process.returncode,
-        log=process.stdout,
+        exit_code=exit_code,
+        log=log,
         github_output=written_output,
         created_tag_names=created_tag_names
     )
