@@ -81,17 +81,19 @@ def _hotfix_prod_inputs() -> ActionInputs:
 
 def test_hotfix_skips_already_existing_tag(repo: TestRepo) -> None:
     """
-    Regression: when the tag the action would produce already exists (e.g. left over from a reverted deploy),
-    the action must bump further instead of failing with ``fatal: tag 'X' already exists``.
+    A stale hotfix tag on an older commit (e.g. left over from a reverted deploy) must not be produced a second
+    time, and the action must not fail with ``fatal: tag 'X' already exists``.
 
     Scenario:
 
     1. A normal fix flows through release / release-beta / release-prod, producing ``v0.0.1``.
-    2. A stale ``v0.0.1-hotfix.2`` tag pre-exists on an older commit (imagine it survived a reverted deploy).
+    2. A stale ``v0.0.1-hotfix.2`` tag pre-exists on an older commit.
     3. A first hotfix cycle must not count below the stale tag: the current version is the highest one
        (``v0.0.1-hotfix.2``), so it produces ``v0.0.1-hotfix.3``.
-    4. A second hotfix cycle produces ``v0.0.1-hotfix.4``. The beta channel is at ``hotfix.2`` by then, so the
-       action computes ``v0.0.1-hotfix.3`` first, which exists, and has to advance past the collision.
+    4. A second hotfix cycle counts from ``v0.0.1-hotfix.3`` and produces ``v0.0.1-hotfix.4``.
+
+    Since the current version is the highest version, the computed tag no longer collides with the stale one, so
+    this test does not reach the collision loop of the main algorithm any more; that loop stays as a safety net.
     """
     # Arrange: normal fix → pre / beta / prod, producing v0.0.1 on release-prod.
     repo.commit(CommitMessages.FIX)
@@ -123,8 +125,7 @@ def test_hotfix_skips_already_existing_tag(repo: TestRepo) -> None:
     output_hotfix1_prod = run_action(_hotfix_prod_inputs())
     assert_that(output_hotfix1_prod.version_name).is_equal_to('v0.0.1-hotfix.3')
 
-    # Act: second hotfix cycle; without the collision avoidance, the prod action fails here
-    # with ``fatal: tag 'v0.0.1-hotfix.3' already exists``.
+    # Act: second hotfix cycle.
     repo.checkout('main')
     hotfix2_commit = repo.commit(CommitMessages.FIX)
 
@@ -137,6 +138,6 @@ def test_hotfix_skips_already_existing_tag(repo: TestRepo) -> None:
     repo.cherrypick(hotfix2_commit, 'release-prod')
     output_hotfix2_prod = run_action(_hotfix_prod_inputs())
 
-    # Assert: the action bumped past the existing tags.
+    # Assert: counted on from the highest existing hotfix.
     assert_that(output_hotfix2_prod.version_name).is_equal_to('v0.0.1-hotfix.4')
     assert_that(repo.get_latest_tag_name()).is_equal_to('v0.0.1-hotfix.4')
