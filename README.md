@@ -198,6 +198,17 @@ pytest tests
 ```
 
 The tests are isolated from the actual source code, because they are supposed to test the same interface that the action also uses.
+They do not import the package: every run starts the action as a process in the directory of a test repository, passes the inputs as command line arguments like `action.yaml` does and reads the outputs from the file in `GITHUB_OUTPUT`.
+
+By default, the tests start the Python implementation of this repository (`get_release_version_action/app.py`).
+To run the same tests against another implementation, set the environment variable `GET_RELEASE_VERSION_ACTION_COMMAND` to the command that starts it.
+The command is split like a shell command line and the arguments of the action are appended to it:
+
+```bash
+# working directory: repository root
+GET_RELEASE_VERSION_ACTION_COMMAND="node /path/to/dist/index.js" pytest tests
+```
+
 This means that the tests **must not** import anything from the source code or vice versa.
 
 ### Run linting and type checking
