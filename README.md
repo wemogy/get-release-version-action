@@ -65,11 +65,19 @@ If the version number stays the same, please check the following:
 - At least one commit message **must** follow the [Conventional Commits](https://www.conventionalcommits.org/) specification and **must not** be of the level `chore`.
 - Remove all tags from the repository that do not have the `Verified` badge.
 
+### Which tag is the current version?
+
+In `semantic` mode the current version is the tag with the **highest version** that matches the prefix and
+suffixes, not the tag on the newest commit. A hotfix (`v1.2.3-hotfix.1`) counts as newer than the version it
+fixes; the commit date only decides between tags of the same version. So a tag that was created by hand on an
+older commit (for example by a GitHub release that tagged the head of the default branch) cannot make the next
+release count from a lower version.
+
 ### The action failed with `fatal: tag 'vX.Y.Z' already exists` — what's wrong?
 
 Older versions of the action failed when the tag for the computed version already existed. This happens when a
-previous run already created the tag but the workflow failed afterwards and got re-run, or when the current
-version got resolved to an older tag (the lookup is based on commit dates, not on versions).
+previous run already created the tag but the workflow failed afterwards and got re-run, or when a tag of
+that name was created outside of the action.
 
 The action now reuses the existing tag instead: it logs a warning, leaves the tag untouched and reports the
 version with `tag-created` set to `true`, so the rest of the workflow can continue with the same tag.
