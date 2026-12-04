@@ -17,7 +17,8 @@ __all__ = [
 ]
 
 
-_VERSION_PATTERN = re.compile(r'^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$')
+# Build metadata (``+build.1``) is accepted and ignored: it does not take part in the order of versions.
+_VERSION_PATTERN = re.compile(r'^(\d+)\.(\d+)\.(\d+)(?:-([^+]+))?(?:\+.*)?$')
 
 VersionSortKey = tuple[tuple[int, int, int], int, datetime]
 

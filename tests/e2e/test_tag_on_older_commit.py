@@ -29,11 +29,11 @@ def test_higher_version_on_older_commit_is_the_current_version(repo: TestRepo) -
     3. A ``feat:`` commit is released. Counted from the tag on the newest commit this would be ``v4.5.0``,
        a version below one that already exists. It must be ``v5.1.0``.
     """
-    # Arrange
+    # Arrange (lightweight tags: no git identity is configured before the first run of the action)
     older_commit = repo.commit(CommitMessages.FIX)
     newer_commit = repo.commit(CommitMessages.CHORE)
 
-    repo.repo.create_tag('v4.4.0', ref=newer_commit.hexsha, message='Release v4.4.0')
+    repo.repo.create_tag('v4.4.0', ref=newer_commit.hexsha)
     repo.repo.create_tag('v5.0.0', ref=older_commit.hexsha)
 
     # Act
@@ -58,8 +58,8 @@ def test_hotfix_of_the_highest_version_is_newer_than_that_version(repo: TestRepo
     older_commit = repo.commit(CommitMessages.FIX)
     newer_commit = repo.commit(CommitMessages.CHORE)
 
-    repo.repo.create_tag('v1.0.0', ref=newer_commit.hexsha, message='Release v1.0.0')
-    repo.repo.create_tag('v1.0.0-hotfix.1', ref=older_commit.hexsha, message='Release v1.0.0-hotfix.1')
+    repo.repo.create_tag('v1.0.0', ref=newer_commit.hexsha)
+    repo.repo.create_tag('v1.0.0-hotfix.1', ref=older_commit.hexsha)
 
     inputs = ActionInputs(
         git_username='wemogy IT',
@@ -79,3 +79,22 @@ def test_hotfix_of_the_highest_version_is_newer_than_that_version(repo: TestRepo
     # Assert
     assert_that(actual_output.version_name).is_equal_to('v1.0.0-hotfix.2')
     assert_that(actual_output.previous_version_name).is_equal_to('v1.0.0-hotfix.1')
+
+
+def test_build_metadata_does_not_change_the_order(repo: TestRepo) -> None:
+    """A tag with build metadata (``v5.0.0+build.1``) is ordered by its version like any other tag."""
+    # Arrange
+    older_commit = repo.commit(CommitMessages.FIX)
+    newer_commit = repo.commit(CommitMessages.CHORE)
+
+    repo.repo.create_tag('v4.4.0', ref=newer_commit.hexsha)
+    repo.repo.create_tag('v5.0.0+build.1', ref=older_commit.hexsha)
+
+    # Act
+    repo.commit(CommitMessages.FEATURE)
+    repo.merge('main', 'release-prod')
+    actual_output = run_action(_prod_inputs())
+
+    # Assert
+    assert_that(actual_output.previous_version_name).is_equal_to('v5.0.0+build.1')
+    assert_that(actual_output.version_name).is_equal_to('v5.1.0')
