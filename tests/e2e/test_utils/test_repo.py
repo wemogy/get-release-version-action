@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from git import Commit, Repo
 
-from get_release_version_action.utils.git import tag_creation_history
+from .action import get_created_tag_names, reset_created_tag_names
 
 CLOCK_START = 1_700_000_000
 """
@@ -60,8 +60,8 @@ class TestRepo:
         logger.info('Creating git repository in directory %s', self.path)
         os.chdir(self.path)
 
-        # Clear tag creation history
-        tag_creation_history.clear()
+        # Forget the tags of an earlier repository in the same directory
+        reset_created_tag_names(self.path)
 
         # Initialize repository and make initial commit.
         self.repo = Repo.init(self.path, initial_branch='main')
@@ -167,10 +167,13 @@ class TestRepo:
         self.repo.git.cherry_pick(commit.hexsha)
 
     def get_latest_tag_name(self) -> str | None:
-        """Return the newest tag name or ``None``, if no tags exist."""
-        logger.info(tag_creation_history)
+        """
+        Return the name of the tag that the action created last in this repository, or ``None`` if it created none.
 
-        try:
-            return tag_creation_history[-1]
-        except IndexError:
-            return None
+        The tags a run created are the tags that are in the repository after the run, but were not before
+        (see ``run_action_cli``). Tags that a test creates itself do not count.
+        """
+        created_tag_names = get_created_tag_names(self.path)
+        logger.info(created_tag_names)
+
+        return created_tag_names[-1] if created_tag_names else None
