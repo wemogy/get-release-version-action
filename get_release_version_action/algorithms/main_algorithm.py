@@ -33,7 +33,7 @@ def _create_tag_if_missing(repo: git.Repo, tag_name: str, username: str, email: 
 
     An already existing tag is reused instead of failing with ``fatal: tag 'X' already exists``. This happens
     when a previous run of the pipeline already tagged the version but failed afterwards and got re-run, or when
-    the current version got resolved to an older tag (the lookup is based on commit dates, not on versions).
+    a tag of that name was created outside of the action.
     """
     existing_tag = next((tag for tag in repo.tags if tag.name == tag_name), None)
 

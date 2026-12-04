@@ -1,5 +1,7 @@
 """Get the next version based on conventional commits and semantic versioning."""
 import logging
+import re
+from datetime import datetime
 
 import git
 from semantic_release import LevelBump, ParseError
@@ -7,13 +9,50 @@ from semantic_release.commit_parser import AngularCommitParser, AngularParserOpt
 from semver import Version
 
 from ..models import GetNextVersionOutput, Inputs
-from ..utils import get_sorted_tags
 
 logger = logging.getLogger('wemogy.get-release-version-action.semantic')
 
 __all__ = [
     'get_next_version'
 ]
+
+
+_VERSION_PATTERN = re.compile(r'^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$')
+
+VersionSortKey = tuple[tuple[int, int, int], int, datetime]
+
+
+def get_version_sort_key(tag: git.TagReference, prefix: str, bumping_suffix: str) -> VersionSortKey:
+    """
+    Get the key that orders the tags of a repository by the version they name.
+
+    The key is ``(major, minor, patch)``, then the number of the bumping suffix (``v1.2.3-hotfix.2`` is newer
+    than ``v1.2.3``) and only then the date of the commit the tag points at. Tags that name no version get the
+    lowest key.
+
+    The commit date alone is not a usable order: a tag that was created by hand, or by another tool, can point
+    at an older commit than the tag of a lower version. Ordered by date, that lower version becomes the current
+    one and the next release is numbered below a version that already exists.
+    """
+    commit_date = tag.commit.committed_datetime
+    match = _VERSION_PATTERN.match(tag.name.removeprefix(prefix))
+
+    if match is None:
+        return (-1, -1, -1), -1, commit_date
+
+    core = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+    bump_match = re.search(rf'(?:^|-){re.escape(bumping_suffix)}\.(\d+)$', match.group(4) or '')
+
+    return core, int(bump_match.group(1)) if bump_match else 0, commit_date
+
+
+def get_tags_sorted_by_version(repo: git.Repo, prefix: str, bumping_suffix: str) -> list[git.TagReference]:
+    """Get all tags of a repo, from the highest version to the lowest (see :func:`get_version_sort_key`)."""
+    return sorted(
+        repo.tags,
+        key=lambda tag: get_version_sort_key(tag, prefix, bumping_suffix),
+        reverse=True
+    )
 
 
 def get_current_version(
@@ -24,10 +63,10 @@ def get_current_version(
         reference_version_suffix: str | None
 ) -> git.TagReference | None:
     """
-    GGet the current version (= the latest git tag that matches the versioning schema).
+    Get the current version (= the git tag with the highest version that matches the versioning schema).
     If there are no tags, return ``None``.
     """
-    for tag in get_sorted_tags(repo):
+    for tag in get_tags_sorted_by_version(repo, prefix, bumping_suffix):
         if not tag.name.startswith(prefix):
             continue
 
