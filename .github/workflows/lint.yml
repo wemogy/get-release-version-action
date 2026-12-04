@@ -2,10 +2,42 @@ name: Lint
 on:
   workflow_dispatch:
   pull_request:
-    branches:
-      - main
 
 jobs:
+  typescript:
+    name: TypeScript (typecheck, eslint, dist)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tsc
+        run: npm run typecheck
+
+      - name: Run eslint
+        run: npm run lint
+
+      # GitHub runs dist/index.js as it is committed, so it has to be the build of the committed sources.
+      - name: Check that dist/ is up to date
+        run: |
+          npm run build
+
+          if [[ -n "$(git status --porcelain -- dist)" ]]; then
+            echo "::error::dist/ does not match the sources. Run 'npm run build' and commit the result."
+            git status --porcelain -- dist
+            git diff --stat -- dist
+            exit 1
+          fi
+
   app-pylint:
     name: pylint (App)
     runs-on: ubuntu-latest
