@@ -31,6 +31,14 @@ for [Conventional Commits](https://www.conventionalcommits.org/) with support fo
 - run: echo ${{ steps.get-release-version.outputs.tag-created }}
 ```
 
+### Requirements
+
+The action is a JavaScript action (`node24`), it starts without pulling a container image.
+
+- A runner that provides the `node24` runtime for actions. GitHub-hosted runners do; a self-hosted runner has to be recent enough to ship it.
+- `git` on the `PATH` of the runner. The action uses the git of the runner for everything it does (reading tags and commits, creating and pushing the tag).
+- The full history and all tags (`fetch-depth: 0`), as before.
+
 ### Inputs
 
 | Input                      | Required                  | Default    | Description                                                                                              |
@@ -83,6 +91,12 @@ The action now reuses the existing tag instead: it logs a warning, leaves the ta
 version with `tag-created` set to `true`, so the rest of the workflow can continue with the same tag.
 Update to the latest version of the action if you still see this error.
 
+### The action failed with `Cannot bump the suffix "hotfix": the tag … already exists and its suffix has no number to increment` — what's wrong?
+
+The channel only bumps the suffix (`only-bump-suffix: true`) and its current version is a tag whose bumping suffix has no number, for example `v1.2.2-hotfix` instead of `v1.2.2-hotfix.1`. The action counts on from the number, so there is no next tag name it could use. Rename or delete that tag, or create the next tag (`v1.2.2-hotfix.1`) by hand.
+
+Versions of the action up to 4.x (the container action) never finished in this case.
+
 ### Why did we implement sematic release by ourselves?
 
 We had this issue, which finally led to the decision to implement the semantic release by ourselves:
@@ -115,9 +129,99 @@ We had this issue, which finally led to the decision to implement the semantic r
 
 ## Development
 
-This project uses [poetry](https://python-poetry.org/docs/#installation) for dependency management.
+The action is written in TypeScript (`src/`) and bundled into one file, `dist/index.js`, which is committed: GitHub runs a JavaScript action straight from the repository, without installing or building anything.
+
+The Python implementation the action was ported from (`get_release_version_action/`, `Dockerfile`, `pyproject.toml`) is still in the repository as the reference: the tests run against both implementations to prove that they behave the same. It is not used by `action.yaml` any more.
 
 ### Install dependencies
+
+Node.js 20 or newer and npm are needed (the action itself runs on Node.js 24).
+
+```bash
+# working directory: repository root
+npm ci
+```
+
+### Build
+
+```bash
+# working directory: repository root
+npm run build
+```
+
+> [!IMPORTANT]
+> Commit `dist/index.js` together with every change in `src/`. The `Lint` workflow fails when the committed file is not the build of the committed sources.
+
+The only runtime dependency is the `git` command line, all npm packages are development dependencies.
+
+### Run linting and type checking
+
+```bash
+# working directory: repository root
+npm run typecheck   # tsc, strict
+npm run lint        # eslint
+npm run check       # both
+```
+
+### Run the action locally
+
+The entry point works in two ways: as a JavaScript action it reads the inputs from the `INPUT_*` environment variables that GitHub sets, and as a command line tool it takes the same inputs as `--name value` arguments (arguments win over the environment). It writes the outputs to the file in `GITHUB_OUTPUT`, if set.
+
+```bash
+# working directory: the git repository to get the version of
+node /path/to/get-release-version-action/dist/index.js --create-tag false [--verbose] [...args]
+node /path/to/get-release-version-action/dist/index.js --help
+```
+
+Exit codes: `0` on success, `2` if the arguments are rejected (unknown argument, unknown mode, missing value), `1` for every other error.
+
+### Run the tests
+
+The tests are written in Python (pytest) and need the dependencies of the Python implementation, see [below](#python-implementation-reference).
+
+```bash
+# with poetry shell
+# working directory: repository root
+
+# against the Python implementation
+pytest tests
+
+# against the TypeScript implementation (after `npm run build`)
+GET_RELEASE_VERSION_ACTION_COMMAND="node $PWD/dist/index.js" pytest tests
+```
+
+The tests are isolated from the actual source code, because they are supposed to test the same interface that the action also uses.
+They do not import the package: every run starts the action as a process in the directory of a test repository, passes the inputs as command line arguments and reads the outputs from the file in `GITHUB_OUTPUT`.
+
+By default, the tests start the Python implementation of this repository (`get_release_version_action/app.py`).
+To run the same tests against another implementation, set the environment variable `GET_RELEASE_VERSION_ACTION_COMMAND` to the command that starts it.
+The command is split like a shell command line and the arguments of the action are appended to it. Use an absolute path: the tests run the command in the directories of their test repositories.
+
+This means that the tests **must not** import anything from the source code or vice versa.
+
+The implementations differ in one case on purpose: a bumping suffix without a number on a channel that only bumps the suffix (see the [FAQ](#faq)). The Python implementation never exits there, the TypeScript implementation fails with an error. `tests/e2e/test_suffix_without_number.py` covers it and is skipped for the Python implementation.
+
+The `Test Action` workflow runs the tests against both implementations.
+
+### Compare the implementations on random repositories
+
+`scripts/differential_check.py` builds random repositories (commit messages, merges, tags of many shapes, remotes) and inputs, runs both implementations on copies of them and compares the exit code, the outputs, the tags and the git config:
+
+```bash
+# working directory: repository root
+python3 scripts/differential_check.py \
+    --reference "/path/to/venv/bin/python $PWD/get_release_version_action/app.py" \
+    --candidate "node $PWD/dist/index.js" \
+    --cases 500 --seed 1
+```
+
+Both commands are run in the directories of the generated repositories, so the paths in them have to be absolute. Without `--reference` and `--candidate`, the script compares the Python implementation (started with the Python that runs the script, which then needs its dependencies) with `dist/index.js`.
+
+### Python implementation (reference)
+
+This part of the project uses [poetry](https://python-poetry.org/docs/#installation) for dependency management.
+
+#### Install dependencies
 
 For development:
 
@@ -133,7 +237,7 @@ For production:
 poetry install --without dev
 ```
 
-### Add or update dependencies
+#### Add or update dependencies
 
 ```bash
 # working directory: repository root
@@ -158,22 +262,22 @@ Again, check those functions and classes after you run the command.
 stubgen -o .mypy_stubs -p semantic_release
 ```
 
-### Activate the poetry shell
+#### Activate the poetry shell
 
 ```bash
 # working directory: repository root
 poetry shell
 ```
 
-### Run the script
+#### Run the script
 
 ```bash
 # with poetry shell
-# working directory: src
-python3 app.py [...args]
+# working directory: the git repository to get the version of
+PYTHONPATH=/path/to/get-release-version-action python3 /path/to/get-release-version-action/get_release_version_action/app.py [...args]
 ```
 
-### Run the Docker container
+#### Run the Docker container
 
 Build:
 
@@ -189,20 +293,9 @@ Run:
 docker run get-release-version-action:local
 ```
 
-### Run the tests
+#### Run linting and type checking
 
-```bash
-# with poetry shell
-# working directory: tests
-pytest tests
-```
-
-The tests are isolated from the actual source code, because they are supposed to test the same interface that the action also uses.
-This means that the tests **must not** import anything from the source code or vice versa.
-
-### Run linting and type checking
-
-This project uses pylint and flake8 for linting / code style checking and mypy for static type checking.
+pylint and flake8 are used for linting / code style checking and mypy for static type checking, for the Python implementation and for the tests.
 
 All tools are configured in the `pyproject.toml`.
 

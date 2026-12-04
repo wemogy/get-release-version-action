@@ -10,7 +10,6 @@ jobs:
   release:
     permissions:
       contents: write
-      packages: write
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -20,20 +19,13 @@ jobs:
 
       - name: Get version for next release
         id: get-release-version
-        uses: ./.github/actions/local-action
+        # The action of this checkout (action.yaml in the repository root). It is a JavaScript action, the
+        # tag it creates contains everything a workflow needs to run it (dist/index.js): no image is built.
+        uses: ./
         with:
           create-tag: "true"
           git-username: "wemogy IT"
           git-email: "it@wemogy.com"
-
-      - name: Build Containers
-        uses: ./.github/actions/containers
-        with:
-          container-registry-server: "ghcr.io"
-          container-registry-username: ${{ github.actor }}
-          container-registry-password: ${{ secrets.GITHUB_TOKEN }}
-          version: ${{ steps.get-release-version.outputs.version }}
-          push: true
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v1

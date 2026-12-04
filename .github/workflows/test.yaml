@@ -2,8 +2,6 @@ name: Test Action
 on:
   workflow_dispatch:
   pull_request:
-    branches:
-      - main
 
 jobs:
   test-action:
@@ -15,9 +13,14 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Remember the tags
+        run: git tag --list | sort > "$RUNNER_TEMP/tags-before"
+
+      # The action of this checkout (action.yaml in the repository root): the committed dist/index.js,
+      # started by the runner with the inputs in INPUT_* environment variables.
       - name: Run the action
         id: get-release-version
-        uses: ./.github/actions/local-action
+        uses: ./
         with:
           create-tag: "false"
 
@@ -29,15 +32,78 @@ jobs:
           echo "previous-version-name=${{ steps.get-release-version.outputs.previous-version-name }}"
           echo "tag-created=${{ steps.get-release-version.outputs.tag-created }}"
 
+      - name: Check the outputs
+        env:
+          VERSION: ${{ steps.get-release-version.outputs.version }}
+          VERSION_NAME: ${{ steps.get-release-version.outputs.version-name }}
+          TAG_CREATED: ${{ steps.get-release-version.outputs.tag-created }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo "::error::Unexpected version: '$VERSION'"; exit 1; }
+          [[ "$VERSION_NAME" == "v$VERSION" ]] || { echo "::error::Unexpected version-name: '$VERSION_NAME'"; exit 1; }
+          [[ "$TAG_CREATED" == "true" || "$TAG_CREATED" == "false" ]] || { echo "::error::Unexpected tag-created: '$TAG_CREATED'"; exit 1; }
+
+          if ! git tag --list | sort | diff "$RUNNER_TEMP/tags-before" -; then
+            echo "::error::The action changed the tags although create-tag is false"
+            exit 1
+          fi
+
+      # The inputs reach the action like they reached the container: a prefix and a suffix change the name,
+      # and a mode that does not exist is rejected.
+      - name: Run the action with other inputs
+        id: with-inputs
+        uses: ./
+        with:
+          prefix: "test-"
+          suffix: "ci"
+          create-tag: "false"
+          mode: "hash-based"
+
+      - name: Check the outputs with other inputs
+        env:
+          VERSION_NAME: ${{ steps.with-inputs.outputs.version-name }}
+        run: |
+          expected="test-$(git rev-parse HEAD | cut -c1-7)-ci"
+          [[ "$VERSION_NAME" == "$expected" ]] || { echo "::error::Expected $expected, got '$VERSION_NAME'"; exit 1; }
+
+      - name: Run the action with a rejected input
+        id: rejected
+        continue-on-error: true
+        uses: ./
+        with:
+          create-tag: "false"
+          mode: "unknown"
+
+      - name: Check that the input was rejected
+        if: steps.rejected.outcome != 'failure'
+        run: |
+          echo "::error::The action accepted the mode 'unknown'"
+          exit 1
+
   run-tests:
     runs-on: ubuntu-latest
-    name: Run E2E Tests
+    name: Run E2E Tests (${{ matrix.implementation }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # The same tests run against both implementations of the action.
+        implementation: [Python, TypeScript]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Setup Python
         uses: ./.github/actions/setup-python
+
+      - name: Setup Node.js
+        if: matrix.implementation == 'TypeScript'
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      # The committed bundle, which is what a workflow that uses the action runs.
+      - name: Select the TypeScript implementation
+        if: matrix.implementation == 'TypeScript'
+        run: echo "GET_RELEASE_VERSION_ACTION_COMMAND=node $GITHUB_WORKSPACE/dist/index.js" >> "$GITHUB_ENV"
 
       - name: Run pytest
         run: poetry run pytest --junit-xml test-result.xml tests/e2e
@@ -50,4 +116,4 @@ jobs:
           summary: true
           display-options: fEX
           fail-on-empty: true
-          title: E2E Test Results
+          title: E2E Test Results (${{ matrix.implementation }})

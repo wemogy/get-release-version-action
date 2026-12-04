@@ -231,3 +231,10 @@ cython_debug/
 
 # Testing
 **/.working-directory/
+
+### Node (TypeScript action)
+node_modules/
+
+# The bundled action is committed: GitHub runs a JavaScript action straight from the repository.
+# (`dist/` is ignored by the Python template above.)
+!/dist/
